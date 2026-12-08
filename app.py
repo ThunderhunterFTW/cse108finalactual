@@ -1,0 +1,378 @@
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask_sqlalchemy import SQLAlchemy
+from werkzeug.security import generate_password_hash, check_password_hash
+from functools import wraps
+from datetime import datetime
+import os
+
+app = Flask(__name__)
+app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///forum.db'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+db = SQLAlchemy(app)
+
+
+# ============================================================================
+# DATABASE MODELS
+# ============================================================================
+
+class User(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(80), unique=True, nullable=False, index=True)
+    email = db.Column(db.String(120), unique=True, nullable=False, index=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    is_admin = db.Column(db.Boolean, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    posts = db.relationship('Post', backref='author', lazy=True, cascade='all, delete-orphan')
+    comments = db.relationship('Comment', backref='author', lazy=True, cascade='all, delete-orphan')
+    
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+    
+    def check_password(self, password):
+        return check_password_hash(self.password_hash, password)
+    
+    def __repr__(self):
+        return f'<User {self.username}>'
+
+
+class Post(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    comments = db.relationship('Comment', backref='post', lazy=True, cascade='all, delete-orphan')
+    
+    def __repr__(self):
+        return f'<Post {self.title}>'
+
+
+class Comment(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    content = db.Column(db.Text, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    post_id = db.Column(db.Integer, db.ForeignKey('post.id'), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    def __repr__(self):
+        return f'<Comment by {self.author.username}>'
+
+
+# ============================================================================
+# AUTHENTICATION & DECORATORS
+# ============================================================================
+
+def login_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'user_id' not in session:
+            flash('Please log in first.', 'warning')
+            return redirect(url_for('login'))
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+def admin_required(f):
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if 'user_id' not in session:
+            flash('Please log in first.', 'warning')
+            return redirect(url_for('login'))
+        
+        user = User.query.get(session['user_id'])
+        if not user or not user.is_admin:
+            flash('Admin access required.', 'danger')
+            return redirect(url_for('index'))
+        
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+# ============================================================================
+# AUTHENTICATION ROUTES
+# ============================================================================
+
+@app.route('/signup', methods=['GET', 'POST'])
+def signup():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        email = request.form.get('email', '').strip()
+        password = request.form.get('password', '')
+        confirm_password = request.form.get('confirm_password', '')
+        
+        # Validation
+        if not all([username, email, password, confirm_password]):
+            flash('All fields are required.', 'danger')
+            return redirect(url_for('signup'))
+        
+        if len(username) < 3:
+            flash('Username must be at least 3 characters.', 'danger')
+            return redirect(url_for('signup'))
+        
+        if len(password) < 6:
+            flash('Password must be at least 6 characters.', 'danger')
+            return redirect(url_for('signup'))
+        
+        if password != confirm_password:
+            flash('Passwords do not match.', 'danger')
+            return redirect(url_for('signup'))
+        
+        if User.query.filter_by(username=username).first():
+            flash('Username already exists.', 'danger')
+            return redirect(url_for('signup'))
+        
+        if User.query.filter_by(email=email).first():
+            flash('Email already registered.', 'danger')
+            return redirect(url_for('signup'))
+        
+        # Create new user
+        new_user = User(username=username, email=email)
+        new_user.set_password(password)
+        db.session.add(new_user)
+        db.session.commit()
+        
+        flash('Account created successfully! Please log in.', 'success')
+        return redirect(url_for('login'))
+    
+    return render_template('signup.html')
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+        
+        if not username or not password:
+            flash('Username and password are required.', 'danger')
+            return redirect(url_for('login'))
+        
+        user = User.query.filter_by(username=username).first()
+        
+        if user and user.check_password(password):
+            session['user_id'] = user.id
+            session['username'] = user.username
+            session['is_admin'] = user.is_admin
+            flash(f'Welcome back, {user.username}!', 'success')
+            return redirect(url_for('index'))
+        else:
+            flash('Invalid username or password.', 'danger')
+            return redirect(url_for('login'))
+    
+    return render_template('login.html')
+
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    flash('You have been logged out.', 'info')
+    return redirect(url_for('index'))
+
+
+# ============================================================================
+# PROFILE & SETTINGS ROUTES (Snail's part)
+# ============================================================================
+
+@app.route('/profile', methods=['GET'])
+@login_required
+def profile():
+    user = User.query.get(session['user_id'])
+    posts = Post.query.filter_by(user_id=user.id).order_by(Post.created_at.desc()).all()
+    return render_template('profile.html', user=user, posts=posts)
+
+
+@app.route('/settings', methods=['GET', 'POST'])
+@login_required
+def settings():
+    user = User.query.get(session['user_id'])
+    
+    if request.method == 'POST':
+        action = request.form.get('action')
+        
+        if action == 'change_password':
+            old_password = request.form.get('old_password', '')
+            new_password = request.form.get('new_password', '')
+            confirm_password = request.form.get('confirm_password', '')
+            
+            if not user.check_password(old_password):
+                flash('Current password is incorrect.', 'danger')
+                return redirect(url_for('settings'))
+            
+            if len(new_password) < 6:
+                flash('New password must be at least 6 characters.', 'danger')
+                return redirect(url_for('settings'))
+            
+            if new_password != confirm_password:
+                flash('New passwords do not match.', 'danger')
+                return redirect(url_for('settings'))
+            
+            user.set_password(new_password)
+            db.session.commit()
+            flash('Password changed successfully!', 'success')
+            return redirect(url_for('settings'))
+        
+        elif action == 'update_username':
+            new_username = request.form.get('new_username', '').strip()
+            
+            if len(new_username) < 3:
+                flash('Username must be at least 3 characters.', 'danger')
+                return redirect(url_for('settings'))
+            
+            if new_username != user.username and User.query.filter_by(username=new_username).first():
+                flash('Username already taken.', 'danger')
+                return redirect(url_for('settings'))
+            
+            user.username = new_username
+            session['username'] = new_username
+            db.session.commit()
+            flash('Username updated successfully!', 'success')
+            return redirect(url_for('settings'))
+    
+    return render_template('settings.html', user=user)
+
+
+# ============================================================================
+# ADMIN ROUTES
+# ============================================================================
+
+@app.route('/admin', methods=['GET'])
+@admin_required
+def admin_dashboard():
+    total_users = User.query.count()
+    total_posts = Post.query.count()
+    total_comments = Comment.query.count()
+    
+    recent_users = User.query.order_by(User.created_at.desc()).limit(10).all()
+    recent_posts = Post.query.order_by(Post.created_at.desc()).limit(10).all()
+    
+    return render_template('admin_dashboard.html', 
+                         total_users=total_users,
+                         total_posts=total_posts,
+                         total_comments=total_comments,
+                         recent_users=recent_users,
+                         recent_posts=recent_posts)
+
+
+@app.route('/admin/users', methods=['GET'])
+@admin_required
+def admin_users():
+    page = request.args.get('page', 1, type=int)
+    users = User.query.paginate(page=page, per_page=20)
+    return render_template('admin_users.html', users=users)
+
+
+@app.route('/admin/users/<int:user_id>/delete', methods=['POST'])
+@admin_required
+def admin_delete_user(user_id):
+    if user_id == session['user_id']:
+        flash('You cannot delete your own account.', 'danger')
+        return redirect(url_for('admin_users'))
+    
+    user = User.query.get(user_id)
+    if not user:
+        flash('User not found.', 'danger')
+        return redirect(url_for('admin_users'))
+    
+    username = user.username
+    db.session.delete(user)
+    db.session.commit()
+    flash(f'User "{username}" has been deleted.', 'success')
+    return redirect(url_for('admin_users'))
+
+
+@app.route('/admin/users/<int:user_id>/toggle-admin', methods=['POST'])
+@admin_required
+def admin_toggle_admin(user_id):
+    if user_id == session['user_id']:
+        flash('You cannot change your own admin status.', 'danger')
+        return redirect(url_for('admin_users'))
+    
+    user = User.query.get(user_id)
+    if not user:
+        flash('User not found.', 'danger')
+        return redirect(url_for('admin_users'))
+    
+    user.is_admin = not user.is_admin
+    db.session.commit()
+    status = 'promoted to admin' if user.is_admin else 'removed from admin'
+    flash(f'User "{user.username}" has been {status}.', 'success')
+    return redirect(url_for('admin_users'))
+
+
+@app.route('/admin/posts', methods=['GET'])
+@admin_required
+def admin_posts():
+    page = request.args.get('page', 1, type=int)
+    posts = Post.query.order_by(Post.created_at.desc()).paginate(page=page, per_page=20)
+    return render_template('admin_posts.html', posts=posts)
+
+
+@app.route('/admin/posts/<int:post_id>/delete', methods=['POST'])
+@admin_required
+def admin_delete_post(post_id):
+    post = Post.query.get(post_id)
+    if not post:
+        flash('Post not found.', 'danger')
+        return redirect(url_for('admin_posts'))
+    
+    post_title = post.title
+    db.session.delete(post)
+    db.session.commit()
+    flash(f'Post "{post_title}" has been deleted.', 'success')
+    return redirect(url_for('admin_posts'))
+
+
+# ============================================================================
+# PUBLIC ROUTES (placeholder for feed - to be implemented by Placeholder dev)
+# ============================================================================
+
+@app.route('/', methods=['GET'])
+def index():
+    return render_template('index.html')
+
+
+# ============================================================================
+# ERROR HANDLERS
+# ============================================================================
+
+@app.errorhandler(404)
+def not_found(e):
+    return render_template('404.html'), 404
+
+
+@app.errorhandler(500)
+def server_error(e):
+    db.session.rollback()
+    return render_template('500.html'), 500
+
+
+# ============================================================================
+# DATABASE INITIALIZATION
+# ============================================================================
+
+def init_db():
+    with app.app_context():
+        db.create_all()
+        
+        # Create default admin user if none exists
+        if User.query.count() == 0:
+            admin = User(username='admin', email='admin@forum.local', is_admin=True)
+            admin.set_password('admin123')
+            db.session.add(admin)
+            db.session.commit()
+            print("Database initialized. Default admin user created:")
+            print("  Username: admin")
+            print("  Password: admin123")
+            print("  CHANGE THIS PASSWORD IMMEDIATELY after first login!")
+
+
+if __name__ == '__main__':
+    init_db()
+    app.run(debug=True)

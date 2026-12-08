@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Home - Forum{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-8 mx-auto">
+        {% if session.user_id %}
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title">Welcome, {{ session.username }}!</h5>
+                    <p class="card-text">Start exploring the forum or create a new post.</p>
+                </div>
+            </div>
+            
+            <div class="d-grid gap-2 mb-4">
+                <a href="{{ url_for('profile') }}" class="btn btn-primary">View Your Profile</a>
+                <a href="{{ url_for('settings') }}" class="btn btn-secondary">Settings</a>
+            </div>
+        {% else %}
+            <div class="card mb-4">
+                <div class="card-body text-center">
+                    <h5 class="card-title">Welcome to the Forum</h5>
+                    <p class="card-text">Join our community and start discussing!</p>
+                    <div class="d-grid gap-2">
+                        <a href="{{ url_for('login') }}" class="btn btn-primary">Login</a>
+                        <a href="{{ url_for('signup') }}" class="btn btn-success">Sign Up</a>
+                    </div>
+                </div>
+            </div>
+        {% endif %}
+        
+        <!-- Placeholder for feed content -->
+        <div class="alert alert-info">
+            <strong>📌 Development Note:</strong> The main feed with posts, filtering, and sorting will be added by the feed development team.
+        </div>
+    </div>
+</div>
+{% endblock %}
