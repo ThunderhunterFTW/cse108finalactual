@@ -315,7 +315,7 @@ def settings():
 
 5. **Deploy!**
 
-The SQLite database will be stored in the service's ephemeral filesystem. For production, consider migrating to PostgreSQL.
+The SQLite database will be stored in the service's ephemeral filesystem.
 
 ---
 
@@ -403,7 +403,7 @@ db.session.commit()
 - Change `SECRET_KEY` to a random string
 - Use `HTTPS_ONLY = True` on Render
 - Set `FLASK_ENV = production`
-- Consider adding Flask-WTF for CSRF tokens
+- adding Flask-WTF for CSRF tokens
 - Add rate limiting for login attempts
 - Set secure session cookies
 
@@ -414,31 +414,8 @@ db.session.commit()
 Each team member should:
 
 1. Create a feature branch for their component:
-   ```bash
-   git checkout -b feature/feed-implementation
-   ```
-
-2. Make commits with clear messages:
-   ```bash
-   git commit -m "Add post sorting and filtering to feed"
-   ```
-
-3. Push to GitHub:
-   ```bash
-   git push origin feature/feed-implementation
-   ```
-
+2. Make commits with clear messages
+3. Push to GitHub
 4. Create a Pull Request for review
 
 ---
-
-## Support & Questions
-
-- Review the code comments in `app.py`
-- Check template examples in `templates/`
-- Flask documentation: https://flask.palletsprojects.com/
-- SQLAlchemy documentation: https://docs.sqlalchemy.org/
-
----
-
-**Happy coding! 🚀**
