@@ -29,6 +29,7 @@ class User(db.Model):
     posts = db.relationship('Post', backref='author', lazy=True, cascade='all, delete-orphan')
     comments = db.relationship('Comment', backref='author', lazy=True, cascade='all, delete-orphan')
     
+    
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
     
@@ -46,6 +47,7 @@ class Post(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    votes = db.relationship('PostVote', backref='post', lazy=True, cascade='all, delete-orphan',)
     
     comments = db.relationship('Comment', backref='post', lazy=True, cascade='all, delete-orphan')
     
@@ -60,10 +62,42 @@ class Comment(db.Model):
     post_id = db.Column(db.Integer, db.ForeignKey('post.id'), nullable=False, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    votes = db.relationship('CommentVote', backref='comment', lazy=True, cascade='all, delete-orphan')
+
+    @property
+    def score(self):
+        return sum(vote.value for vote in self.votes)
     
     def __repr__(self):
         return f'<Comment by {self.author.username}>'
+    
+    
+class CommentVote(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    value = db.Column(db.Integer, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    comment_id = db.Column(db.Integer, db.ForeignKey('comment.id'), nullable=False)
 
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'comment_id', name='unique_comment_vote'),
+    )
+
+    def __repr__(self):
+        return f'<CommentVote {self.value}>'
+
+
+class PostVote(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    value = db.Column(db.Integer, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    post_id = db.Column(db.Integer, db.ForeignKey('post.id'), nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'post_id', name='unique_post_vote'),
+    )
+
+    def __repr__(self):
+        return f'<PostVote {self.value}>'
 
 # ============================================================================
 # AUTHENTICATION & DECORATORS
@@ -198,6 +232,119 @@ def new_post():
         return redirect(url_for('index'))
 
     return render_template('new_post.html')
+
+@app.route('/posts/<int:post_id>/vote/<value>', methods=['POST'])
+@login_required
+def vote_post(post_id, value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return redirect(url_for('index'))
+
+    if value not in (1, -1):
+        return redirect(url_for('index'))
+
+    post = Post.query.get_or_404(post_id)
+    vote = PostVote.query.filter_by(
+        user_id=session['user_id'],
+        post_id=post.id,
+    ).first()
+
+    if vote:
+        if vote.value == value:
+            db.session.delete(vote)
+        else:
+            vote.value = value
+    else:
+        db.session.add(PostVote(
+            user_id=session['user_id'],
+            post_id=post.id,
+            value=value,
+        ))
+
+    db.session.commit()
+
+    if request.headers.get('X-Requested-With') == 'fetch':
+        score = sum(item.value for item in post.votes)
+        active_vote = PostVote.query.filter_by(
+            user_id=session['user_id'],
+            post_id=post.id,
+        ).first()
+        return jsonify(score=score, active=active_vote.value if active_vote else 0)
+
+    next_page = request.form.get('next')
+    if next_page == 'view':
+        return redirect(url_for('view_post', post_id=post.id) + f'#post-{post.id}')
+    return redirect(url_for('index') + f'#post-{post.id}')
+
+
+@app.route('/posts/<int:post_id>/reply', methods=['POST'])
+@login_required
+def reply_to_post(post_id):
+    post = Post.query.get_or_404(post_id)
+    content = request.form.get('content', '').strip()
+
+    if not content:
+        flash('Reply cannot be empty.', 'danger')
+    else:
+        reply = Comment(
+            content=content,
+            user_id=session['user_id'],
+            post_id=post.id,
+        )
+        db.session.add(reply)
+        db.session.commit()
+        flash('Reply posted!', 'success')
+
+    next_page = request.form.get('next')
+    if next_page == 'view':
+        return redirect(url_for('view_post', post_id=post.id))
+    return redirect(url_for('index'))
+
+
+@app.route('/replies/<int:comment_id>/vote/<value>', methods=['POST'])
+@login_required
+def vote_comment(comment_id, value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return redirect(url_for('index'))
+
+    if value not in (1, -1):
+        return redirect(url_for('index'))
+
+    reply = Comment.query.get_or_404(comment_id)
+    vote = CommentVote.query.filter_by(
+        user_id=session['user_id'],
+        comment_id=reply.id,
+    ).first()
+
+    if vote:
+        if vote.value == value:
+            db.session.delete(vote)
+        else:
+            vote.value = value
+    else:
+        db.session.add(CommentVote(
+            user_id=session['user_id'],
+            comment_id=reply.id,
+            value=value,
+        ))
+
+    db.session.commit()
+
+    if request.headers.get('X-Requested-With') == 'fetch':
+        score = sum(item.value for item in reply.votes)
+        active_vote = CommentVote.query.filter_by(
+            user_id=session['user_id'],
+            comment_id=reply.id,
+        ).first()
+        return jsonify(score=score, active=active_vote.value if active_vote else 0)
+
+    next_page = request.form.get('next')
+    if next_page == 'view':
+        return redirect(url_for('view_post', post_id=reply.post_id) + f'#reply-{reply.id}')
+    return redirect(url_for('index') + f'#reply-{reply.id}')
 
 
 # ============================================================================
@@ -360,12 +507,19 @@ def admin_delete_post(post_id):
 @app.route('/', methods=['GET'])
 def index():
     posts = Post.query.order_by(Post.created_at.desc()).all()
+    for post in posts:
+        post.sorted_comments = sorted(post.comments, key=lambda reply: (-reply.score, reply.created_at))
     return render_template('index.html', posts=posts)
 
 @app.route('/posts/<int:post_id>')
 def view_post(post_id):
     post = Post.query.get_or_404(post_id)
-    return render_template('view_post.html', post=post)
+    score = db.session.query(
+        db.func.coalesce(db.func.sum(PostVote.value), 0)
+    ).filter_by(post_id=post.id).scalar()
+    sorted_comments = sorted(post.comments, key=lambda reply: (-reply.score, reply.created_at))
+
+    return render_template('view_post.html', post=post, score=score, sorted_comments=sorted_comments)
 
 
 # ============================================================================

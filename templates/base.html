@@ -83,5 +83,34 @@
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        document.querySelectorAll('.vote-form').forEach((form) => {
+            form.addEventListener('submit', async (event) => {
+                event.preventDefault();
+
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'fetch',
+                    },
+                    body: new FormData(form),
+                });
+
+                if (!response.ok) return;
+
+                const data = await response.json();
+                const score = document.getElementById(form.dataset.scoreTarget);
+                if (score) score.textContent = 'Score: ' + data.score;
+
+                const controls = form.parentElement.querySelectorAll('.vote-form');
+                controls.forEach((control) => {
+                    const button = control.querySelector('[data-vote]');
+                    const isActive = Number(button.dataset.vote) === data.active;
+                    button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                    button.classList.toggle('active', isActive);
+                });
+            });
+        });
+    </script>
 </body>
 </html>
