@@ -175,6 +175,30 @@ def logout():
     flash('You have been logged out.', 'info')
     return redirect(url_for('index'))
 
+@app.route('/posts/new', methods=['GET', 'POST'])
+@login_required
+def new_post():
+    if request.method == 'POST':
+        title = request.form.get('title', '').strip()
+        content = request.form.get('content', '').strip()
+
+        if not title or not content:
+            flash('Title and content are required.', 'danger')
+            return redirect(url_for('new_post'))
+
+        post = Post(
+            title=title,
+            content=content,
+            user_id=session['user_id'],
+        )
+        db.session.add(post)
+        db.session.commit()
+
+        flash('Post created!', 'success')
+        return redirect(url_for('index'))
+
+    return render_template('new_post.html')
+
 
 # ============================================================================
 # PROFILE & SETTINGS ROUTES (Snail's part)
@@ -335,7 +359,13 @@ def admin_delete_post(post_id):
 
 @app.route('/', methods=['GET'])
 def index():
-    return render_template('index.html')
+    posts = Post.query.order_by(Post.created_at.desc()).all()
+    return render_template('index.html', posts=posts)
+
+@app.route('/posts/<int:post_id>')
+def view_post(post_id):
+    post = Post.query.get_or_404(post_id)
+    return render_template('view_post.html', post=post)
 
 
 # ============================================================================

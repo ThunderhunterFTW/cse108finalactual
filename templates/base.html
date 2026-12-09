@@ -19,6 +19,9 @@
                 <ul class="navbar-nav ms-auto">
                     {% if session.user_id %}
                         <li class="nav-item">
+                            <a class="nav-link" href="{{ url_for('new_post') }}">New Post</a>
+                        </li>
+                        <li class="nav-item">
                             <a class="nav-link" href="{{ url_for('index') }}">Feed</a>
                         </li>
                         <li class="nav-item">

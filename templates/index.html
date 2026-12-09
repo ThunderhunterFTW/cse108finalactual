@@ -31,9 +31,24 @@
         {% endif %}
         
         <!-- Placeholder for feed content -->
-        <div class="alert alert-info">
-            <strong>📌 Development Note:</strong> The main feed with posts, filtering, and sorting will be added by the feed development team.
+        {% for post in posts %}
+    <div class="card mb-3">
+        <div class="card-body">
+            <h5>
+                <a href="{{ url_for('view_post', post_id=post.id) }}">
+                    {{ post.title }}
+                </a>
+            </h5>
+            <p>{{ post.content }}</p>
+            <small class="text-muted">
+                Posted by {{ post.author.username }}
+                on {{ post.created_at.strftime('%B %d, %Y') }}
+            </small>
         </div>
+    </div>
+{% else %}
+    <div class="alert alert-info">No posts have been created yet.</div>
+{% endfor %}
     </div>
 </div>
 {% endblock %}
