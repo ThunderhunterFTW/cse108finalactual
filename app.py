@@ -3,7 +3,12 @@ from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
 from datetime import datetime
+from threading import Lock
+from urllib.parse import urlsplit
+import re
 import os
+from sqlalchemy import text
+from rapidfuzz import fuzz
 
 app = Flask(__name__)
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///forum.db'
@@ -99,16 +104,83 @@ class PostVote(db.Model):
     def __repr__(self):
         return f'<PostVote {self.value}>'
 
+
+_post_search_index_ready = False
+_post_search_index_lock = Lock()
+
+
+def ensure_post_search_index():
+    global _post_search_index_ready
+
+    if _post_search_index_ready:
+        return
+
+    with _post_search_index_lock:
+        if _post_search_index_ready:
+            return
+
+        db.create_all()
+        with db.engine.begin() as connection:
+            search_table_exists = connection.execute(text(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post_search'"
+            )).first() is not None
+
+            connection.exec_driver_sql(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS post_search "
+                "USING fts5(title, content, content='post', content_rowid='id', "
+                "tokenize='porter unicode61')"
+            )
+            connection.exec_driver_sql(
+                "CREATE TRIGGER IF NOT EXISTS post_search_insert AFTER INSERT ON post BEGIN "
+                "INSERT INTO post_search(rowid, title, content) "
+                "VALUES (new.id, new.title, new.content); END"
+            )
+            connection.exec_driver_sql(
+                "CREATE TRIGGER IF NOT EXISTS post_search_update AFTER UPDATE OF title, content ON post BEGIN "
+                "INSERT INTO post_search(post_search, rowid, title, content) "
+                "VALUES ('delete', old.id, old.title, old.content); "
+                "INSERT INTO post_search(rowid, title, content) "
+                "VALUES (new.id, new.title, new.content); END"
+            )
+            connection.exec_driver_sql(
+                "CREATE TRIGGER IF NOT EXISTS post_search_delete AFTER DELETE ON post BEGIN "
+                "INSERT INTO post_search(post_search, rowid, title, content) "
+                "VALUES ('delete', old.id, old.title, old.content); END"
+            )
+
+            if not search_table_exists:
+                connection.exec_driver_sql(
+                    "INSERT INTO post_search(post_search) VALUES ('rebuild')"
+                )
+
+        _post_search_index_ready = True
+
+
 # ============================================================================
 # AUTHENTICATION & DECORATORS
 # ============================================================================
+
+def get_safe_next(target):
+    if target:
+        parsed_target = urlsplit(target)
+        if (
+            not parsed_target.scheme
+            and not parsed_target.netloc
+            and parsed_target.path.startswith('/')
+            and not parsed_target.path.startswith('//')
+            and '\\' not in parsed_target.path
+        ):
+            return target
+    return url_for('index')
+
 
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if 'user_id' not in session:
             flash('Please log in first.', 'warning')
-            return redirect(url_for('login'))
+            target = request.path if request.method == 'GET' else request.referrer
+            return redirect(url_for('login', next=get_safe_next(target)))
         return f(*args, **kwargs)
     return decorated_function
 
@@ -135,6 +207,8 @@ def admin_required(f):
 
 @app.route('/signup', methods=['GET', 'POST'])
 def signup():
+    next_url = get_safe_next(request.values.get('next'))
+
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
         email = request.form.get('email', '').strip()
@@ -144,27 +218,27 @@ def signup():
         # Validation
         if not all([username, email, password, confirm_password]):
             flash('All fields are required.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         if len(username) < 3:
             flash('Username must be at least 3 characters.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         if len(password) < 6:
             flash('Password must be at least 6 characters.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         if password != confirm_password:
             flash('Passwords do not match.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         if User.query.filter_by(username=username).first():
             flash('Username already exists.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         if User.query.filter_by(email=email).first():
             flash('Email already registered.', 'danger')
-            return redirect(url_for('signup'))
+            return redirect(url_for('signup', next=next_url))
         
         # Create new user
         new_user = User(username=username, email=email)
@@ -172,21 +246,26 @@ def signup():
         db.session.add(new_user)
         db.session.commit()
         
-        flash('Account created successfully! Please log in.', 'success')
-        return redirect(url_for('login'))
+        session['user_id'] = new_user.id
+        session['username'] = new_user.username
+        session['is_admin'] = new_user.is_admin
+        flash('Account created successfully!', 'success')
+        return redirect(next_url)
     
-    return render_template('signup.html')
+    return render_template('signup.html', next_url=next_url)
 
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    next_url = get_safe_next(request.values.get('next'))
+
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
         
         if not username or not password:
             flash('Username and password are required.', 'danger')
-            return redirect(url_for('login'))
+            return redirect(url_for('login', next=next_url))
         
         user = User.query.filter_by(username=username).first()
         
@@ -195,12 +274,12 @@ def login():
             session['username'] = user.username
             session['is_admin'] = user.is_admin
             flash(f'Welcome back, {user.username}!', 'success')
-            return redirect(url_for('index'))
+            return redirect(next_url)
         else:
             flash('Invalid username or password.', 'danger')
-            return redirect(url_for('login'))
+            return redirect(url_for('login', next=next_url))
     
-    return render_template('login.html')
+    return render_template('login.html', next_url=next_url)
 
 
 @app.route('/logout')
@@ -232,6 +311,24 @@ def new_post():
         return redirect(url_for('index'))
 
     return render_template('new_post.html')
+
+
+def redirect_to_feed(anchor=None):
+    search_query = request.form.get('q', '').strip()
+    page = max(request.form.get('page', 1, type=int) or 1, 1)
+
+    if search_query:
+        destination = url_for('index', q=search_query, page=page)
+    else:
+        sort_mode = request.form.get('sort', 'popular')
+        if sort_mode not in ('popular', 'newest'):
+            sort_mode = 'popular'
+        destination = url_for('index', sort=sort_mode, page=page)
+
+    if anchor:
+        destination += f'#{anchor}'
+    return redirect(destination)
+
 
 @app.route('/posts/<int:post_id>/vote/<value>', methods=['POST'])
 @login_required
@@ -275,7 +372,7 @@ def vote_post(post_id, value):
     next_page = request.form.get('next')
     if next_page == 'view':
         return redirect(url_for('view_post', post_id=post.id) + f'#post-{post.id}')
-    return redirect(url_for('index') + f'#post-{post.id}')
+    return redirect_to_feed(f'post-{post.id}')
 
 
 @app.route('/posts/<int:post_id>/reply', methods=['POST'])
@@ -299,7 +396,7 @@ def reply_to_post(post_id):
     next_page = request.form.get('next')
     if next_page == 'view':
         return redirect(url_for('view_post', post_id=post.id))
-    return redirect(url_for('index'))
+    return redirect_to_feed()
 
 
 @app.route('/replies/<int:comment_id>/vote/<value>', methods=['POST'])
@@ -344,7 +441,7 @@ def vote_comment(comment_id, value):
     next_page = request.form.get('next')
     if next_page == 'view':
         return redirect(url_for('view_post', post_id=reply.post_id) + f'#reply-{reply.id}')
-    return redirect(url_for('index') + f'#reply-{reply.id}')
+    return redirect_to_feed(f'reply-{reply.id}')
 
 
 # ============================================================================
@@ -356,7 +453,21 @@ def vote_comment(comment_id, value):
 def profile():
     user = User.query.get(session['user_id'])
     posts = Post.query.filter_by(user_id=user.id).order_by(Post.created_at.desc()).all()
-    return render_template('profile.html', user=user, posts=posts)
+    return render_template('profile.html', user=user, posts=posts, is_own_profile=True)
+
+
+@app.route('/users/<string:username>')
+@login_required
+def user_profile(username):
+    user = User.query.filter_by(username=username).first_or_404()
+    posts = Post.query.filter_by(user_id=user.id).order_by(Post.created_at.desc()).all()
+    is_own_profile = session.get('user_id') == user.id
+    return render_template(
+        'profile.html',
+        user=user,
+        posts=posts,
+        is_own_profile=is_own_profile,
+    )
 
 
 @app.route('/settings', methods=['GET', 'POST'])
@@ -506,10 +617,80 @@ def admin_delete_post(post_id):
 
 @app.route('/', methods=['GET'])
 def index():
-    posts = Post.query.order_by(Post.created_at.desc()).all()
+    ensure_post_search_index()
+    search_query = request.args.get('q', '').strip()[:200]
+    per_page = 25
+    page = max(request.args.get('page', 1, type=int), 1)
+
+    if search_query:
+        search_terms = list(dict.fromkeys(re.findall(r"[^\W_]+", search_query, re.UNICODE)))
+        if search_terms:
+            match_query = ' OR '.join(f'"{term}"' for term in search_terms)
+            matching_ids = db.session.execute(
+                text(
+                    "SELECT rowid FROM post_search "
+                    "WHERE post_search MATCH :query "
+                    "ORDER BY bm25(post_search, 5.0, 1.0), rowid DESC"
+                ),
+                {'query': match_query},
+            ).scalars().all()
+            all_posts = Post.query.all()
+            posts_by_id = {post.id: post for post in all_posts}
+            exact_post_ids = set(matching_ids)
+            posts = [posts_by_id[post_id] for post_id in matching_ids if post_id in posts_by_id]
+
+            if any(len(term) >= 3 for term in search_terms):
+                fuzzy_matches = []
+                for post in all_posts:
+                    if post.id in exact_post_ids:
+                        continue
+                    title_score = fuzz.WRatio(search_query, post.title) * 1.15
+                    content_score = fuzz.WRatio(search_query, post.content)
+                    relevance_score = max(title_score, content_score)
+                    if relevance_score >= 60:
+                        fuzzy_matches.append((relevance_score, post))
+
+                fuzzy_matches.sort(
+                    key=lambda match: (-match[0], -match[1].created_at.timestamp())
+                )
+                posts.extend(post for _, post in fuzzy_matches)
+        else:
+            posts = []
+        sort_mode = 'relevance'
+        total_count = len(posts)
+        total_pages = max(1, (total_count + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        start = (page - 1) * per_page
+        posts = posts[start:start + per_page]
+    else:
+        sort_mode = request.args.get('sort', 'popular')
+        if sort_mode == 'newest':
+            posts_query = Post.query.order_by(Post.created_at.desc())
+        else:
+            sort_mode = 'popular'
+            post_score = db.func.coalesce(db.func.sum(PostVote.value), 0)
+            posts_query = Post.query.outerjoin(PostVote).group_by(Post.id).order_by(
+                post_score.desc(),
+                Post.created_at.desc(),
+            )
+
+        total_count = posts_query.count()
+        total_pages = max(1, (total_count + per_page - 1) // per_page)
+        page = min(page, total_pages)
+        posts = posts_query.paginate(page=page, per_page=per_page, error_out=False).items
+
     for post in posts:
         post.sorted_comments = sorted(post.comments, key=lambda reply: (-reply.score, reply.created_at))
-    return render_template('index.html', posts=posts)
+    return render_template(
+        'index.html',
+        posts=posts,
+        sort_mode=sort_mode,
+        search_query=search_query,
+        page=page,
+        total_pages=total_pages,
+        has_prev=page > 1,
+        has_next=page < total_pages,
+    )
 
 @app.route('/posts/<int:post_id>')
 def view_post(post_id):

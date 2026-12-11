@@ -7,8 +7,8 @@
 <h2>{{ post.title }}</h2>
 <p>{{ post.content }}</p>
 <small class="text-muted">
-    Posted by {{ post.author.username }}
-    on {{ post.created_at.strftime('%B %d, %Y at %I:%M %p') }}
+    Posted by <a href="{{ url_for('user_profile', username=post.author.username) }}">{{ post.author.username }}</a>
+    on <time class="local-time" datetime="{{ post.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="datetime">{{ post.created_at.strftime('%B %d, %Y at %I:%M %p') }} UTC</time>
 </small>
 <form method="POST" action="{{ url_for('vote_post', post_id=post.id, value=1) }}" class="d-inline vote-form" data-score-target="detail-post-score-{{ post.id }}">
     <input type="hidden" name="next" value="view">
@@ -26,9 +26,9 @@
     <h3>Replies</h3>
     {% for reply in sorted_comments %}
         <div class="border-bottom py-2" id="reply-{{ reply.id }}">
-            <strong>{{ reply.author.username }}</strong>
+            <strong><a href="{{ url_for('user_profile', username=reply.author.username) }}">{{ reply.author.username }}</a></strong>
             <small class="text-muted">
-                {{ reply.created_at.strftime('%B %d, %Y at %I:%M %p') }}
+                <time class="local-time" datetime="{{ reply.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="datetime">{{ reply.created_at.strftime('%B %d, %Y at %I:%M %p') }} UTC</time>
             </small>
             <p class="mb-1">{{ reply.content }}</p>
             <strong id="detail-reply-score-{{ reply.id }}">Score: {{ reply.score }}</strong>

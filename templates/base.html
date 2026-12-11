@@ -111,6 +111,24 @@
                 });
             });
         });
+
+        document.querySelectorAll('time.local-time').forEach((element) => {
+            const date = new Date(element.dateTime);
+            if (Number.isNaN(date.getTime())) return;
+
+            const options = element.dataset.format === 'date'
+                ? { year: 'numeric', month: 'long', day: 'numeric' }
+                : {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    timeZoneName: 'short',
+                };
+
+            element.textContent = new Intl.DateTimeFormat(undefined, options).format(date);
+        });
     </script>
 </body>
 </html>

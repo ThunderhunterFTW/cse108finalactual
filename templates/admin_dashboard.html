@@ -65,7 +65,7 @@
                         {% for user in recent_users %}
                             <li class="list-group-item d-flex justify-content-between">
                                 <span>{{ user.username }} {% if user.is_admin %}<span class="badge bg-danger">Admin</span>{% endif %}</span>
-                                <small class="text-muted">{{ user.created_at.strftime('%b %d') }}</small>
+                                <small class="text-muted"><time class="local-time" datetime="{{ user.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="date">{{ user.created_at.strftime('%b %d') }} UTC</time></small>
                             </li>
                         {% endfor %}
                     </ul>
@@ -88,7 +88,7 @@
                         {% for post in recent_posts %}
                             <li class="list-group-item">
                                 <small><strong>{{ post.title[:40] }}</strong></small><br>
-                                <small class="text-muted">by {{ post.author.username }} - {{ post.created_at.strftime('%b %d') }}</small>
+                                <small class="text-muted">by <a href="{{ url_for('user_profile', username=post.author.username) }}">{{ post.author.username }}</a> - <time class="local-time" datetime="{{ post.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="date">{{ post.created_at.strftime('%b %d') }} UTC</time></small>
                             </li>
                         {% endfor %}
                     </ul>
