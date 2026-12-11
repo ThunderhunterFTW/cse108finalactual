@@ -9,6 +9,7 @@
             <div class="card-body">
                 <h3 class="card-title text-center mb-4">Create Account</h3>
                 <form method="POST" novalidate>
+                    <input type="hidden" name="next" value="{{ next_url }}">
                     <div class="mb-3">
                         <label for="username" class="form-label">Username</label>
                         <input type="text" class="form-control" id="username" name="username" required minlength="3">
@@ -39,7 +40,7 @@
                 <hr class="my-4">
                 
                 <p class="text-center mb-0">
-                    Already have an account? <a href="{{ url_for('login') }}">Log in here</a>
+                    Already have an account? <a href="{{ url_for('login', next=next_url) }}">Log in here</a>
                 </p>
             </div>
         </div>

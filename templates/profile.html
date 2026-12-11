@@ -10,16 +10,18 @@
             <div class="card-body">
                 <h3 class="card-title">{{ user.username }}'s Profile</h3>
                 <p class="card-text">
-                    <strong>Email:</strong> {{ user.email }}<br>
-                    <strong>Member Since:</strong> {{ user.created_at.strftime('%B %d, %Y') }}<br>
+                    {% if is_own_profile %}<strong>Email:</strong> {{ user.email }}<br>{% endif %}
+                    <strong>Member Since:</strong> <time class="local-time" datetime="{{ user.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="date">{{ user.created_at.strftime('%B %d, %Y') }} UTC</time><br>
                     <strong>Total Posts:</strong> {{ posts|length }}
                 </p>
-                <a href="{{ url_for('settings') }}" class="btn btn-primary">Edit Profile</a>
+                {% if is_own_profile %}
+                    <a href="{{ url_for('settings') }}" class="btn btn-primary">Edit Profile</a>
+                {% endif %}
             </div>
         </div>
         
         <!-- User's Posts -->
-        <h4 class="mb-3">Your Posts ({{ posts|length }})</h4>
+        <h4 class="mb-3">{% if is_own_profile %}Your Posts{% else %}{{ user.username }}'s Posts{% endif %} ({{ posts|length }})</h4>
         
         {% if posts %}
             {% for post in posts %}
@@ -28,9 +30,9 @@
                         <h5 class="card-title">{{ post.title }}</h5>
                         <p class="card-text">{{ post.content[:200] }}{% if post.content|length > 200 %}...{% endif %}</p>
                         <small class="text-muted">
-                            Posted on {{ post.created_at.strftime('%B %d, %Y at %I:%M %p') }}
+                            Posted on <time class="local-time" datetime="{{ post.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="datetime">{{ post.created_at.strftime('%B %d, %Y at %I:%M %p') }} UTC</time>
                             {% if post.updated_at != post.created_at %}
-                            (Updated {{ post.updated_at.strftime('%B %d, %Y at %I:%M %p') }})
+                            (Updated <time class="local-time" datetime="{{ post.updated_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="datetime">{{ post.updated_at.strftime('%B %d, %Y at %I:%M %p') }} UTC</time>)
                             {% endif %}
                         </small>
                         <br>
@@ -40,7 +42,7 @@
             {% endfor %}
         {% else %}
             <div class="alert alert-info">
-                You haven't created any posts yet. Start by creating your first post!
+                {% if is_own_profile %}You haven't created any posts yet. Start by creating your first post!{% else %}This user hasn't created any posts yet.{% endif %}
             </div>
         {% endif %}
     </div>
