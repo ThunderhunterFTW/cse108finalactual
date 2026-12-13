@@ -116,6 +116,38 @@ class PostVote(db.Model):
         return f'<PostVote {self.value}>'
 
 
+_schema_ready = False
+_schema_lock = Lock()
+
+
+def migrate_profile_picture_columns(engine):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {
+            row[1] for row in connection.exec_driver_sql('PRAGMA table_info("user")')
+        }
+        if 'profile_picture_data' not in columns:
+            connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_data BLOB')
+        if 'profile_picture_mimetype' not in columns:
+            connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_mimetype VARCHAR(50)')
+
+
+def ensure_database_schema():
+    global _schema_ready
+    if _schema_ready:
+        return
+    with _schema_lock:
+        if not _schema_ready:
+            db.create_all()
+            migrate_profile_picture_columns(db.engine)
+            _schema_ready = True
+
+
+@app.before_request
+def initialize_database_schema():
+    ensure_database_schema()
+
+
 _post_search_index_ready = False
 _post_search_index_lock = Lock()
 
@@ -802,7 +834,7 @@ def server_error(e):
 
 def init_db():
     with app.app_context():
-        db.create_all()
+        ensure_database_schema()
         
         # Create default admin user if none exists
         if User.query.count() == 0:

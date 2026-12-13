@@ -6,7 +6,7 @@ Run this after installing dependencies to initialize the database.
 
 import os
 import sys
-from app import app, db, User
+from app import app, db, User, ensure_database_schema
 
 def setup():
     print("=" * 60)
@@ -15,7 +15,7 @@ def setup():
     
     with app.app_context():
         print("\n✓ Initializing database...")
-        db.create_all()
+        ensure_database_schema()
         print("  Database created successfully!")
         
         # Check if admin exists
