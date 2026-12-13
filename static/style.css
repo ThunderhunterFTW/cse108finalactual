@@ -175,3 +175,33 @@ a:hover {
 .admin-actions .btn {
     white-space: nowrap;
 }
+
+/* Profile Picture */
+.profile-picture {
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+}
+
+.profile-picture-sm {
+    width: 80px;
+    height: 80px;
+}
+
+.profile-picture-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto;
+    background-color: var(--secondary-color);
+    color: white;
+    font-size: 3rem;
+    font-weight: 600;
+}
+
+.profile-picture-sm.profile-picture-placeholder {
+    margin: 0;
+    font-size: 2rem;
+}
