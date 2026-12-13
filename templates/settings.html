@@ -7,6 +7,37 @@
     <div class="col-md-8 mx-auto">
         <h2 class="mb-4">Account Settings</h2>
         
+        <!-- Profile Picture -->
+        <div class="card mb-4">
+            <div class="card-header bg-primary text-white">
+                <h5 class="mb-0">Profile Picture</h5>
+            </div>
+            <div class="card-body">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    {% if user.profile_picture_mimetype %}
+                        <img src="{{ url_for('avatar', user_id=user.id, v=user.updated_at.strftime('%Y%m%d%H%M%S')) }}" alt="Your profile picture" class="profile-picture profile-picture-sm">
+                    {% else %}
+                        <div class="profile-picture profile-picture-sm profile-picture-placeholder">{{ user.username[0]|upper }}</div>
+                    {% endif %}
+                    <small class="text-muted">PNG, JPG, GIF, or WEBP. Max 2 MB.</small>
+                </div>
+                <form method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="action" value="update_picture">
+                    <div class="mb-3">
+                        <label for="profile_picture" class="form-label">Choose Image</label>
+                        <input type="file" class="form-control" id="profile_picture" name="profile_picture" accept="image/png,image/jpeg,image/gif,image/webp" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Upload Picture</button>
+                </form>
+                {% if user.profile_picture_mimetype %}
+                <form method="POST" class="mt-2">
+                    <input type="hidden" name="action" value="remove_picture">
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Remove Picture</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        
         <!-- Change Username -->
         <div class="card mb-4">
             <div class="card-header bg-primary text-white">

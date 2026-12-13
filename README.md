@@ -99,6 +99,9 @@ The app uses SQLAlchemy ORM with three main models:
    python app.py
    ```
 
+   Existing SQLite databases are updated automatically to add the profile
+   picture columns. Back up `instance/forum.db` before upgrading.
+
 5. **Access the application:**
    - Open `http://localhost:5000` in your browser
    - Default admin account:
