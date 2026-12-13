@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, Response, abort
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
@@ -17,6 +17,15 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 db = SQLAlchemy(app)
 
+# Profile picture settings
+MAX_AVATAR_BYTES = 2 * 1024 * 1024  # 2 MB
+AVATAR_SIGNATURES = {
+    b'\x89PNG\r\n\x1a\n': 'image/png',
+    b'\xff\xd8\xff': 'image/jpeg',
+    b'GIF87a': 'image/gif',
+    b'GIF89a': 'image/gif',
+}
+
 
 # ============================================================================
 # DATABASE MODELS
@@ -30,6 +39,8 @@ class User(db.Model):
     is_admin = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    profile_picture_data = db.deferred(db.Column(db.LargeBinary))
+    profile_picture_mimetype = db.Column(db.String(50))
     
     posts = db.relationship('Post', backref='author', lazy=True, cascade='all, delete-orphan')
     comments = db.relationship('Comment', backref='author', lazy=True, cascade='all, delete-orphan')
@@ -448,12 +459,36 @@ def vote_comment(comment_id, value):
 # PROFILE & SETTINGS ROUTES (Snail's part)
 # ============================================================================
 
+def get_avatar_mimetype(data):
+    """Return the image mimetype if the bytes look like png/jpeg/gif/webp, else None."""
+    for signature, mimetype in AVATAR_SIGNATURES.items():
+        if data.startswith(signature):
+            return mimetype
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        return 'image/webp'
+    return None
+
+
+def get_profile_stats(user, posts):
+    return {
+        'post_count': len(posts),
+        'comment_count': len(user.comments),
+        'total_score': sum(vote.value for post in posts for vote in post.votes),
+    }
+
+
 @app.route('/profile', methods=['GET'])
 @login_required
 def profile():
     user = User.query.get(session['user_id'])
     posts = Post.query.filter_by(user_id=user.id).order_by(Post.created_at.desc()).all()
-    return render_template('profile.html', user=user, posts=posts, is_own_profile=True)
+    return render_template(
+        'profile.html',
+        user=user,
+        posts=posts,
+        stats=get_profile_stats(user, posts),
+        is_own_profile=True,
+    )
 
 
 @app.route('/users/<string:username>')
@@ -466,8 +501,19 @@ def user_profile(username):
         'profile.html',
         user=user,
         posts=posts,
+        stats=get_profile_stats(user, posts),
         is_own_profile=is_own_profile,
     )
+
+
+@app.route('/avatar/<int:user_id>')
+def avatar(user_id):
+    user = User.query.get_or_404(user_id)
+    if not user.profile_picture_mimetype or not user.profile_picture_data:
+        abort(404)
+    response = Response(user.profile_picture_data, mimetype=user.profile_picture_mimetype)
+    response.headers['Cache-Control'] = 'private, max-age=3600'
+    return response
 
 
 @app.route('/settings', methods=['GET', 'POST'])
@@ -515,6 +561,38 @@ def settings():
             session['username'] = new_username
             db.session.commit()
             flash('Username updated successfully!', 'success')
+            return redirect(url_for('settings'))
+        
+        elif action == 'update_picture':
+            file = request.files.get('profile_picture')
+            
+            if not file or file.filename == '':
+                flash('Please choose an image first.', 'danger')
+                return redirect(url_for('settings'))
+            
+            data = file.read(MAX_AVATAR_BYTES + 1)
+            if len(data) > MAX_AVATAR_BYTES:
+                flash('Image must be 2 MB or smaller.', 'danger')
+                return redirect(url_for('settings'))
+            
+            mimetype = get_avatar_mimetype(data)
+            if not mimetype:
+                flash('Invalid image. Use a PNG, JPG, GIF, or WEBP file.', 'danger')
+                return redirect(url_for('settings'))
+            
+            user.profile_picture_data = data
+            user.profile_picture_mimetype = mimetype
+            user.updated_at = datetime.utcnow()
+            db.session.commit()
+            flash('Profile picture updated!', 'success')
+            return redirect(url_for('settings'))
+        
+        elif action == 'remove_picture':
+            user.profile_picture_data = None
+            user.profile_picture_mimetype = None
+            user.updated_at = datetime.utcnow()
+            db.session.commit()
+            flash('Profile picture removed.', 'info')
             return redirect(url_for('settings'))
     
     return render_template('settings.html', user=user)
