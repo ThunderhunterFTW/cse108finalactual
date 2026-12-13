@@ -134,6 +134,28 @@ _database_ready = False
 _database_lock = Lock()
 
 
+def migrate_profile_picture_columns(engine):
+    with engine.begin() as connection:
+        if engine.dialect.name == 'sqlite':
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            columns = {
+                row[1] for row in connection.exec_driver_sql('PRAGMA table_info("user")')
+            }
+            if 'profile_picture_data' not in columns:
+                connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_data BLOB')
+            if 'profile_picture_mimetype' not in columns:
+                connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_mimetype VARCHAR(50)')
+        elif engine.dialect.name == 'postgresql':
+            connection.exec_driver_sql(
+                'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_picture_data BYTEA'
+            )
+            connection.exec_driver_sql(
+                'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS profile_picture_mimetype VARCHAR(50)'
+            )
+        else:
+            raise RuntimeError('Profile picture migration supports only SQLite and PostgreSQL.')
+
+
 def ensure_database():
     global _database_ready
     if _database_ready:
@@ -141,6 +163,7 @@ def ensure_database():
     with _database_lock:
         if not _database_ready:
             db.create_all()
+            migrate_profile_picture_columns(db.engine)
             _database_ready = True
 
 
