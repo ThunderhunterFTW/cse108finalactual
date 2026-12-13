@@ -7,13 +7,27 @@ from threading import Lock
 from urllib.parse import urlsplit
 import re
 import os
+import click
+from dotenv import load_dotenv
 from sqlalchemy import text
 from rapidfuzz import fuzz
 
 app = Flask(__name__)
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///forum.db'
+load_dotenv(os.path.join(app.root_path, '.env.local'), override=False)
+database_url = os.environ.get('DATABASE_URL', 'sqlite:///forum.db')
+if database_url.startswith('postgres://'):
+    database_url = 'postgresql+psycopg://' + database_url[len('postgres://'):]
+elif database_url.startswith('postgresql://'):
+    database_url = 'postgresql+psycopg://' + database_url[len('postgresql://'):]
+app.config['SQLALCHEMY_DATABASE_URI'] = database_url
+app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+
+if os.environ.get('RENDER') and (
+    not os.environ.get('DATABASE_URL') or not os.environ.get('SECRET_KEY')
+):
+    raise RuntimeError('DATABASE_URL and SECRET_KEY must be configured on Render.')
 
 db = SQLAlchemy(app)
 
@@ -116,36 +130,23 @@ class PostVote(db.Model):
         return f'<PostVote {self.value}>'
 
 
-_schema_ready = False
-_schema_lock = Lock()
+_database_ready = False
+_database_lock = Lock()
 
 
-def migrate_profile_picture_columns(engine):
-    with engine.begin() as connection:
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
-        columns = {
-            row[1] for row in connection.exec_driver_sql('PRAGMA table_info("user")')
-        }
-        if 'profile_picture_data' not in columns:
-            connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_data BLOB')
-        if 'profile_picture_mimetype' not in columns:
-            connection.exec_driver_sql('ALTER TABLE "user" ADD COLUMN profile_picture_mimetype VARCHAR(50)')
-
-
-def ensure_database_schema():
-    global _schema_ready
-    if _schema_ready:
+def ensure_database():
+    global _database_ready
+    if _database_ready:
         return
-    with _schema_lock:
-        if not _schema_ready:
+    with _database_lock:
+        if not _database_ready:
             db.create_all()
-            migrate_profile_picture_columns(db.engine)
-            _schema_ready = True
+            _database_ready = True
 
 
 @app.before_request
-def initialize_database_schema():
-    ensure_database_schema()
+def initialize_database():
+    ensure_database()
 
 
 _post_search_index_ready = False
@@ -155,6 +156,8 @@ _post_search_index_lock = Lock()
 def ensure_post_search_index():
     global _post_search_index_ready
 
+    if db.engine.dialect.name != 'sqlite':
+        return
     if _post_search_index_ready:
         return
 
@@ -162,7 +165,6 @@ def ensure_post_search_index():
         if _post_search_index_ready:
             return
 
-        db.create_all()
         with db.engine.begin() as connection:
             search_table_exists = connection.execute(text(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post_search'"
@@ -197,6 +199,19 @@ def ensure_post_search_index():
                 )
 
         _post_search_index_ready = True
+
+
+@app.cli.command('promote-admin')
+@click.argument('username')
+def promote_admin(username):
+    """Grant admin access to an existing account."""
+    ensure_database()
+    user = User.query.filter_by(username=username).first()
+    if user is None:
+        raise click.ClickException('User not found. Sign up before promoting the account.')
+    user.is_admin = True
+    db.session.commit()
+    click.echo(f'Admin access granted to {user.username}.')
 
 
 # ============================================================================
@@ -735,14 +750,29 @@ def index():
     if search_query:
         search_terms = list(dict.fromkeys(re.findall(r"[^\W_]+", search_query, re.UNICODE)))
         if search_terms:
-            match_query = ' OR '.join(f'"{term}"' for term in search_terms)
-            matching_ids = db.session.execute(
-                text(
+            if db.engine.dialect.name == 'sqlite':
+                match_query = ' OR '.join(f'"{term}"' for term in search_terms)
+                search_sql = text(
                     "SELECT rowid FROM post_search "
                     "WHERE post_search MATCH :query "
                     "ORDER BY bm25(post_search, 5.0, 1.0), rowid DESC"
-                ),
-                {'query': match_query},
+                )
+            elif db.engine.dialect.name == 'postgresql':
+                match_query = ' | '.join(search_terms)
+                search_sql = text(
+                    "SELECT id FROM post, "
+                    "to_tsquery('english', :query) AS search_query "
+                    "WHERE (setweight(to_tsvector('english', title), 'A') || "
+                    "setweight(to_tsvector('english', content), 'D')) @@ search_query "
+                    "ORDER BY ts_rank_cd("
+                    "setweight(to_tsvector('english', title), 'A') || "
+                    "setweight(to_tsvector('english', content), 'D'), "
+                    "search_query) DESC, id DESC"
+                )
+            else:
+                raise RuntimeError('Search supports only SQLite and PostgreSQL.')
+            matching_ids = db.session.execute(
+                search_sql, {'query': match_query}
             ).scalars().all()
             all_posts = Post.query.all()
             posts_by_id = {post.id: post for post in all_posts}
@@ -834,10 +864,10 @@ def server_error(e):
 
 def init_db():
     with app.app_context():
-        ensure_database_schema()
+        ensure_database()
         
         # Create default admin user if none exists
-        if User.query.count() == 0:
+        if db.engine.dialect.name == 'sqlite' and User.query.count() == 0:
             admin = User(username='admin', email='admin@forum.local', is_admin=True)
             admin.set_password('admin123')
             db.session.add(admin)

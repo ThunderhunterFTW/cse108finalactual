@@ -4,3 +4,4 @@ Werkzeug==2.3.7
 python-dotenv==1.0.0
 gunicorn==21.2.0
 rapidfuzz==3.14.3
+psycopg[binary]==3.3.9
