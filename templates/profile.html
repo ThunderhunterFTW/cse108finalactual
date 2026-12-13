@@ -8,26 +8,41 @@
         <!-- User Info Card -->
         <div class="card mb-4">
             <div class="card-body">
-                <h3 class="card-title">{{ user.username }}'s Profile</h3>
-                <p class="card-text">
-                    {% if is_own_profile %}<strong>Email:</strong> {{ user.email }}<br>{% endif %}
-                    <strong>Member Since:</strong> <time class="local-time" datetime="{{ user.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="date">{{ user.created_at.strftime('%B %d, %Y') }} UTC</time><br>
-                    <strong>Total Posts:</strong> {{ posts|length }}
-                </p>
-                {% if is_own_profile %}
-                    <a href="{{ url_for('settings') }}" class="btn btn-primary">Edit Profile</a>
-                {% endif %}
+                <div class="row align-items-center">
+                    <div class="col-md-3 text-center mb-3 mb-md-0">
+                        {% if user.profile_picture_mimetype %}
+                            <img src="{{ url_for('avatar', user_id=user.id, v=user.updated_at.strftime('%Y%m%d%H%M%S')) }}" alt="{{ user.username }}'s profile picture" class="profile-picture">
+                        {% else %}
+                            <div class="profile-picture profile-picture-placeholder">{{ user.username[0]|upper }}</div>
+                        {% endif %}
+                    </div>
+                    <div class="col-md-9">
+                        <h3 class="card-title">{{ user.username }}'s Profile</h3>
+                        <p class="card-text">
+                            {% if is_own_profile %}<strong>Email:</strong> {{ user.email }}<br>{% endif %}
+                            <strong>Member Since:</strong> <time class="local-time" datetime="{{ user.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="date">{{ user.created_at.strftime('%B %d, %Y') }} UTC</time>
+                        </p>
+                        <div class="d-flex gap-4 mb-3">
+                            <div><strong>{{ stats.post_count }}</strong><br><small class="text-muted">Posts</small></div>
+                            <div><strong>{{ stats.comment_count }}</strong><br><small class="text-muted">Comments</small></div>
+                            <div><strong>{{ stats.total_score }}</strong><br><small class="text-muted">Post Score</small></div>
+                        </div>
+                        {% if is_own_profile %}
+                            <a href="{{ url_for('settings') }}" class="btn btn-primary">Edit Profile</a>
+                        {% endif %}
+                    </div>
+                </div>
             </div>
         </div>
         
         <!-- User's Posts -->
-        <h4 class="mb-3">{% if is_own_profile %}Your Posts{% else %}{{ user.username }}'s Posts{% endif %} ({{ posts|length }})</h4>
+        <h4 class="mb-3">{% if is_own_profile %}Your Posts{% else %}{{ user.username }}'s Posts{% endif %} ({{ stats.post_count }})</h4>
         
         {% if posts %}
             {% for post in posts %}
                 <div class="card mb-3">
                     <div class="card-body">
-                        <h5 class="card-title">{{ post.title }}</h5>
+                        <h5 class="card-title"><a href="{{ url_for('view_post', post_id=post.id) }}">{{ post.title }}</a></h5>
                         <p class="card-text">{{ post.content[:200] }}{% if post.content|length > 200 %}...{% endif %}</p>
                         <small class="text-muted">
                             Posted on <time class="local-time" datetime="{{ post.created_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-format="datetime">{{ post.created_at.strftime('%B %d, %Y at %I:%M %p') }} UTC</time>
@@ -36,7 +51,7 @@
                             {% endif %}
                         </small>
                         <br>
-                        <small><strong>Comments:</strong> {{ post.comments|length }}</small>
+                        <small><strong>Score:</strong> {{ post.votes|sum(attribute='value') }} &middot; <strong>Comments:</strong> {{ post.comments|length }}</small>
                     </div>
                 </div>
             {% endfor %}
