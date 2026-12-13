@@ -1,6 +1,6 @@
 # Text Forum Application
 
-A collaborative Flask + SQLite text forum application with user authentication, admin dashboard, and modular development structure for multiple contributors.
+A collaborative Flask text forum using SQLite locally or PostgreSQL on Neon, with user authentication and an admin dashboard.
 
 ## Project Overview
 
@@ -32,7 +32,7 @@ cse108final/
 │   └── 500.html
 ├── static/
 │   └── style.css         # Styling
-└── forum.db             # SQLite database (auto-created)
+└── instance/forum.db    # Local SQLite database (auto-created)
 ```
 
 ## Database Schema
@@ -103,11 +103,12 @@ The app uses SQLAlchemy ORM with three main models:
    - Open `http://localhost:5000` in your browser
    - Default admin account:
      - **Username:** `admin`
-     - **Password:** `admin123`
+     - **Password:** `admin123` (local SQLite only; change it immediately)
 
 ### Environment Variables
 
-Create a `.env` file for configuration:
+Flask's CLI can load a `.env` file when `python-dotenv` is installed. Alternatively,
+set environment variables in your shell:
 
 ```env
 SECRET_KEY=your-secret-key-here
@@ -299,23 +300,43 @@ def settings():
 
 ## Deployment to Render
 
-1. **Create a Render account:** https://render.com
+This setup starts with an **empty** PostgreSQL database; it does not copy local
+SQLite data. Neon retains data when the Render web service restarts, subject to
+Neon's plan limits and policies.
 
-2. **Connect your GitHub repository**
+1. Create a project at [Neon](https://neon.com/). Copy its **pooled** Postgres
+   connection string, including the SSL parameters. Treat it as a password:
+   don't commit it or share it in chat.
+2. Commit and push your app changes to GitHub.
+3. In [Render](https://dashboard.render.com/), create a **Blueprint** from the
+   GitHub repository. The included `render.yaml` configures the free web service
+   and generates `SECRET_KEY`. When prompted, enter the Neon connection string
+   for `DATABASE_URL`. Deploy the Blueprint.
+4. Open the Render service URL and sign up for an account. The application
+   creates missing tables on the first request.
+5. To make that account an admin, run these commands **locally**, using the same
+   Neon connection string and the username you registered:
 
-3. **Create a new Web Service:**
-   - Build command: `pip install -r requirements.txt`
-   - Start command: `gunicorn app:app`
-
-4. **Set environment variables in Render dashboard:**
+   ```powershell
+   python -m pip install -r requirements.txt
+   $env:DATABASE_URL = Read-Host "Paste the Neon connection string"
+   python -m flask --app app promote-admin YOUR_USERNAME
+   Remove-Item Env:DATABASE_URL
    ```
-   SECRET_KEY = <generate-random-string>
-   FLASK_ENV = production
-   ```
 
-5. **Deploy!**
+   Log out and back in on the website to refresh the admin navigation. The
+   connection string is sensitive and will be visible in the terminal while
+   pasted; keep the terminal private. Never run `setup.py` against Neon.
 
-The SQLite database will be stored in the service's ephemeral filesystem.
+SQLite is still the default when `DATABASE_URL` is unset and no Neon
+`.env.local` file is present. If the Neon CLI linked this project, the app
+loads `.env.local` automatically; an explicitly set `DATABASE_URL` takes
+precedence. `db.create_all()`
+creates missing tables but does not migrate existing tables after model changes.
+Keep backups and use migrations for later schema changes.
+
+**Security:** This project does not yet have CSRF protection or login rate
+limiting. It is not hardened for a public production deployment.
 
 ---
 
@@ -323,14 +344,14 @@ The SQLite database will be stored in the service's ephemeral filesystem.
 
 ### For All Team Members
 
-- **Database Changes:** If you modify models in `app.py`, the database will auto-create on first run
+- **Database Changes:** Missing tables are created automatically; existing tables require migrations.
 - **Adding New Routes:** Follow the existing pattern and add appropriate decorators
 - **Templates:** Extend `base.html` to maintain consistent navigation and styling
 - **Testing:** Use `python app.py` to run locally and test
 
 ### Session Management
 
-User login state is stored in Flask sessions (server-side):
+User login state is stored in Flask's signed client-side session cookie:
 ```python
 session['user_id'] = user.id
 session['username'] = user.username
@@ -375,7 +396,7 @@ db.session.commit()
 | Issue | Solution |
 |-------|----------|
 | "No module named 'flask'" | Run `pip install -r requirements.txt` |
-| Database locked error | Delete `forum.db` and restart |
+| Database locked error | Stop other database writers and try again; back up the database before troubleshooting |
 | Cannot connect to database | Ensure `forum.db` file has write permissions |
 | Login doesn't work | Make sure user exists and password is correct |
 | Admin routes return 403 | User must have `is_admin = True` in database |
@@ -396,14 +417,11 @@ db.session.commit()
 ✅ **What we're doing right:**
 - Password hashing with Werkzeug
 - SQL injection protection with SQLAlchemy ORM
-- CSRF protection ready (Flask-WTF can be added)
-- Secure session handling
+- Signed session cookies
 
 ⚠️ **For production:**
 - Change `SECRET_KEY` to a random string
-- Use `HTTPS_ONLY = True` on Render
-- Set `FLASK_ENV = production`
-- adding Flask-WTF for CSRF tokens
+- Add CSRF protection to forms
 - Add rate limiting for login attempts
 - Set secure session cookies
 

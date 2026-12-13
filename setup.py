@@ -14,6 +14,11 @@ def setup():
     print("=" * 60)
     
     with app.app_context():
+        if db.engine.dialect.name != 'sqlite':
+            raise RuntimeError(
+                'setup.py is for local SQLite only. For PostgreSQL, sign up and use '
+                'flask --app app promote-admin USERNAME.'
+            )
         print("\n✓ Initializing database...")
         db.create_all()
         print("  Database created successfully!")
